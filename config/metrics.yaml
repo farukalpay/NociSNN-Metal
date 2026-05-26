@@ -1,0 +1,17 @@
+objective:
+  lambda: 1.0
+  nu: 0.5
+  mu: 0.8
+  rho: 0.8
+  gamma: 0.99
+
+calibration:
+  method: full_vs_ablation_envelope
+  separation_margin: 0.001
+  correlation_epsilon: 0.15
+  overrides_enabled: false
+
+acceptance:
+  green_line_min_score: 5
+  interpretation: closed_loop_aversive_avoidance_coupling_only
+

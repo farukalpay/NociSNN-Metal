@@ -1,0 +1,47 @@
+# macOS
+.DS_Store
+
+# Editors
+.idea/
+.vscode/
+*.swp
+*~
+
+# CMake build outputs
+/build/
+/cmake-build-*/
+CMakeCache.txt
+CMakeFiles/
+CTestTestfile.cmake
+cmake_install.cmake
+CPackConfig.cmake
+CPackSourceConfig.cmake
+compile_commands.json
+.ninja_deps
+.ninja_log
+build.ninja
+
+# Compiled artifacts
+*.a
+*.dylib
+*.o
+*.air
+*.metallib
+
+# Runtime output and local data
+*.log
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+
+# Local configuration and TLS credentials
+.env
+.env.*
+*.env
+!*.env.example
+*.pem
+*.key
+*.crt
