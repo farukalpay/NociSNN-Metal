@@ -39,8 +39,11 @@ UrlParts parseHttpsUrl(const std::string& url) {
     return parts;
 }
 
-std::unique_ptr<httplib::Client> clientFor(const std::string& url) {
+std::unique_ptr<httplib::Client> clientFor(const std::string& url, const std::string& ca_certificate_path) {
     auto client = std::make_unique<httplib::Client>(url);
+    if (!ca_certificate_path.empty()) {
+        client->set_ca_cert_path(ca_certificate_path);
+    }
     client->enable_server_certificate_verification(true);
     client->enable_server_hostname_verification(true);
     return client;
@@ -78,8 +81,13 @@ void requireSuccess(const httplib::Result& response) {
 
 }  // namespace
 
-PersistenceClient::PersistenceClient(std::string base_url, std::string bearer_token)
-    : base_url_(std::move(base_url)), bearer_token_(std::move(bearer_token)) {
+PersistenceClient::PersistenceClient(
+    std::string base_url,
+    std::string bearer_token,
+    std::string ca_certificate_path)
+    : base_url_(std::move(base_url)),
+      bearer_token_(std::move(bearer_token)),
+      ca_certificate_path_(std::move(ca_certificate_path)) {
     if (bearer_token_.empty()) {
         throw std::invalid_argument("persistence bearer token must not be empty");
     }
@@ -93,7 +101,7 @@ void PersistenceClient::createEpisode(const EpisodeRecord& record) const {
         {"model_id", record.model_id},
         {"config", Json::parse(record.config_json)},
     };
-    auto client = clientFor(base_url_);
+    auto client = clientFor(base_url_, ca_certificate_path_);
     const auto response = client->Post("/v1/episodes", authorization(bearer_token_), body.dump(), "application/json");
     requireSuccess(response);
 }
@@ -112,21 +120,21 @@ void PersistenceClient::appendTransitions(const std::string& episode_id, const T
         });
     }
     const Json body = {{"episode_id", episode_id}, {"transitions", transitions}};
-    auto client = clientFor(base_url_);
+    auto client = clientFor(base_url_, ca_certificate_path_);
     const auto response = client->Post(
         "/v1/transitions:batch", authorization(bearer_token_), body.dump(), "application/json");
     requireSuccess(response);
 }
 
 void PersistenceClient::putState(const Snapshot& snapshot) const {
-    auto client = clientFor(base_url_);
+    auto client = clientFor(base_url_, ca_certificate_path_);
     const auto response = client->Put(
         "/v1/state/" + snapshot.agent_id, authorization(bearer_token_), stateJson(snapshot).dump(), "application/json");
     requireSuccess(response);
 }
 
 std::optional<Snapshot> PersistenceClient::latestState(const std::string& agent_id) const {
-    auto client = clientFor(base_url_);
+    auto client = clientFor(base_url_, ca_certificate_path_);
     const auto response = client->Get("/v1/state/" + agent_id + "/latest", authorization(bearer_token_));
     if (response && response->status == 404) {
         return std::nullopt;
@@ -155,8 +163,34 @@ void PersistenceClient::writeMetric(const MetricRecord& record) const {
         {"regime", record.regime},
         {"payload", Json::parse(record.payload_json)},
     };
-    auto client = clientFor(base_url_);
+    auto client = clientFor(base_url_, ca_certificate_path_);
     const auto response = client->Post("/v1/metrics", authorization(bearer_token_), body.dump(), "application/json");
+    requireSuccess(response);
+}
+
+void PersistenceClient::createLogicEpisode(const LogicEpisodeRecord& record) const {
+    const Json body = {
+        {"id", record.id},
+        {"model_id", record.model_id},
+        {"payload", Json::parse(record.payload_json)},
+    };
+    auto client = clientFor(base_url_, ca_certificate_path_);
+    const auto response =
+        client->Post("/v1/logic/episodes", authorization(bearer_token_), body.dump(), "application/json");
+    requireSuccess(response);
+}
+
+void PersistenceClient::appendLogicAttempt(const LogicAttemptRecord& record) const {
+    const Json body = {
+        {"episode_id", record.episode_id},
+        {"accepted", record.accepted},
+        {"failure_type", record.failure_type},
+        {"penalty", record.penalty},
+        {"payload", Json::parse(record.payload_json)},
+    };
+    auto client = clientFor(base_url_, ca_certificate_path_);
+    const auto response =
+        client->Post("/v1/logic/attempts", authorization(bearer_token_), body.dump(), "application/json");
     requireSuccess(response);
 }
 

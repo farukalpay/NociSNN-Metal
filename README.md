@@ -1,12 +1,12 @@
 # NociSNN-Metal
 
-`NociSNN-Metal` is a C++23 research prototype for a closed-loop aversive-avoidance agent on Apple Silicon. It models an aversive latent `p`, disruption risk `D`, identity/state-integrity loss `L`, and continuity score `z` under the objective:
+`NociSNN-Metal` is a C++23 research prototype for a closed-loop reasoning controller. It models an aversive latent `p`, disruption risk `D`, identity/state-integrity loss `L`, and continuity score `z` under the objective:
 
 ```text
 J = E sum_t gamma^t (r_task - lambda*p + nu*z - mu*D - rho*L)
 ```
 
-The executable trains a recurrent policy/value model online, updates a small learned world model, carries memory (`M`) and self-state (`q`) across episode boundaries through a persistence API, and compares the connected model against a disconnected ablation. `GREEN_LINE` is an operational coupling acceptance result only; it does not assert consciousness or experienced pain.
+The base executable trains a recurrent policy/value model online, updates a small learned world model, carries memory (`M`) and self-state (`q`) across episode boundaries through a persistence API, and compares the connected model against a disconnected ablation. The Linux CPU worker additionally drives a Turkish mathematical reasoning experiment through a locally hosted GGUF language model. `GREEN_LINE` is an operational coupling acceptance result only; it does not assert consciousness or experienced pain.
 
 ## Implemented Components
 
@@ -15,8 +15,10 @@ The executable trains a recurrent policy/value model online, updates a small lea
 - MSL compute kernels for recurrent forward, PPO/value loss, world-model loss, memory sensitivity, truncated-BPTT coupling gradient and Adam update.
 - Metal-cpp host runtime using `MTL::ResourceStorageModeShared` buffers; GPU forward, PPO loss, BPTT gradient and Adam dispatches are covered by CPU-reference tests.
 - HTTPS persistence daemon with bearer authentication and SQLite WAL storage for episodes, transition batches, `M/q` snapshots and metrics.
+- Linux CPU `noci_logic_worker` for deterministic Turkish mathematics tasks, Ollama structured-output inference, verifier penalties and NociSNN state updates.
+- Append-only Hugging Face dataset publisher for accepted and rejected Turkish reasoning attempts.
 
-## Prerequisites
+## macOS / Metal Prerequisites
 
 - Apple Silicon macOS with Xcode installed. Shader compilation uses `/Applications/Xcode.app/Contents/Developer` by default.
 - CMake 3.25+ and Ninja.
@@ -53,6 +55,37 @@ ctest --test-dir build/release --output-on-failure
 
 Without Metal-cpp headers, the CPU model, shader compilation and persistence service can still be built by setting `-DNOCI_BUILD_METAL=OFF`.
 
+## Linux CPU Reasoning Worker
+
+The deployed Turkish inference model is:
+
+```text
+hf.co/ogulcanaydogan/Turkish-LLM-7B-Instruct-GGUF:Q4_K_M
+```
+
+It is served through Ollama on localhost and produces short JSON reasoning
+steps rather than unrestricted free-form traces. The worker generates Turkish
+arithmetic, percentage, proportion and linear-equation tasks with answers
+calculated in code. Each candidate is scored for schema validity, parent-step
+continuity, repetition, drift, contradiction and final correctness before its
+observation is sent through the portable NociSNN CPU model.
+
+Build the Linux CPU path without Metal:
+
+```bash
+cmake -S . -B build/linux-cpu -GNinja \
+  -DNOCI_BUILD_METAL=OFF \
+  -DNOCI_BUILD_METAL_SHADERS=OFF \
+  -DNOCI_BUILD_PERSISTENCE=ON \
+  -DNOCI_BUILD_LOGIC_WORKER=ON
+cmake --build build/linux-cpu --parallel
+ctest --test-dir build/linux-cpu --output-on-failure
+```
+
+Runtime services and environment examples are in `deploy/`. The worker uses a
+single Ollama request at a time, a `1024` token context by default and bounded
+generation to operate on a CPU-only VPS.
+
 ## Persistence Service
 
 The training process communicates with SQLite only through HTTPS. The daemon requires TLS files and a scoped API token:
@@ -67,9 +100,9 @@ NOCI_API_TOKEN='scoped-random-token' \
 ./build/release/noci_persistence_server
 ```
 
-Copy [deploy/nocisnn-persistence.service](deploy/nocisnn-persistence.service) and fill a protected environment file based on [deploy/persistence.env.example](deploy/persistence.env.example) for a VPS install. Run the service under a dedicated `nocisnn` user, not `root`. The deployment sequence is documented in [docs/deployment.md](docs/deployment.md).
+Copy [deploy/nocisnn-persistence.service](deploy/nocisnn-persistence.service) and fill a protected environment file based on [deploy/persistence.env.example](deploy/persistence.env.example) for a VPS install. Run application services under a dedicated `nocisnn` user; administrative access is used only for installation and system configuration. The deployed local API binds to `127.0.0.1`, uses TLS and is consumed by the worker and publisher on the same host. The deployment sequence is documented in [docs/deployment.md](docs/deployment.md).
 
-The previously supplied root credential is not used by this project and must be rotated before deploying. `.env` and certificate files are excluded from source control; only examples belong in the repository.
+`.env`, service environment files and certificate material are excluded from source control; only examples belong in the repository.
 
 ## Runtime Configuration
 
@@ -83,6 +116,19 @@ export NOCI_AGENT_ID=local-training-agent
 ```
 
 Metric defaults and acceptance interpretation are defined in [config/metrics.yaml](config/metrics.yaml). A measured `R >= 5` labels closed-loop aversive-avoidance coupling; safety gates and operator veto remain authoritative.
+
+## Public Dataset Publishing
+
+The publisher reads pending reasoning attempts from the persistence API and
+uploads immutable JSONL shards to
+[`Lightcap/nocisnn-turkish-logic-traces`](https://huggingface.co/datasets/Lightcap/nocisnn-turkish-logic-traces).
+Both accepted and rejected attempts are included together with verification
+flags and compact NociSNN state summaries. SQLite remains the live state and
+retry spool; Hugging Face is the append-only public research record.
+
+Dataset generation and field interpretation are documented in
+[dataset/README.md](dataset/README.md). No runtime token or environment value
+is included in published records.
 
 ## API And Safety Boundary
 

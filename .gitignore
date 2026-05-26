@@ -45,3 +45,7 @@ build.ninja
 *.pem
 *.key
 *.crt
+
+# Python transient output
+__pycache__/
+*.pyc

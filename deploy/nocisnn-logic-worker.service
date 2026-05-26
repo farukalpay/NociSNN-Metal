@@ -1,0 +1,24 @@
+[Unit]
+Description=NociSNN Turkish mathematical reasoning worker
+After=network-online.target ollama.service nocisnn-persistence.service
+Wants=network-online.target
+Requires=ollama.service nocisnn-persistence.service
+
+[Service]
+Type=simple
+User=nocisnn
+Group=nocisnn
+EnvironmentFile=/etc/nocisnn/logic-worker.env
+ExecStart=/opt/nocisnn/bin/noci_logic_worker
+Restart=always
+RestartSec=10
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/nocisnn
+CapabilityBoundingSet=
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

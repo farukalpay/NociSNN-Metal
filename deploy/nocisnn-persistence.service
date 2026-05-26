@@ -9,7 +9,7 @@ User=nocisnn
 Group=nocisnn
 EnvironmentFile=/etc/nocisnn/persistence.env
 ExecStart=/opt/nocisnn/bin/noci_persistence_server
-Restart=on-failure
+Restart=always
 RestartSec=3
 NoNewPrivileges=true
 PrivateTmp=true
@@ -22,4 +22,3 @@ MemoryDenyWriteExecute=true
 
 [Install]
 WantedBy=multi-user.target
-

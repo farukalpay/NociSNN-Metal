@@ -1,0 +1,19 @@
+[Unit]
+Description=Publish NociSNN Turkish logic attempts to Hugging Face
+After=network-online.target nocisnn-persistence.service
+Wants=network-online.target
+Requires=nocisnn-persistence.service
+
+[Service]
+Type=oneshot
+User=nocisnn
+Group=nocisnn
+EnvironmentFile=/etc/nocisnn/hf-publisher.env
+ExecStart=/opt/nocisnn/venv/bin/python /opt/nocisnn/tools/hf_publisher.py --publish
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/nocisnn
+CapabilityBoundingSet=
+LockPersonality=true

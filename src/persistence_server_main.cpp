@@ -4,6 +4,7 @@
 #include <nlohmann/json.hpp>
 
 #include <cstdlib>
+#include <algorithm>
 #include <iostream>
 #include <optional>
 #include <stdexcept>
@@ -162,6 +163,79 @@ int main() {
                 });
                 response.status = 201;
                 response.set_content(R"({"status":"created"})", "application/json");
+            } catch (const std::exception& error) {
+                respondError(response, error);
+            }
+        });
+        server.Post("/v1/logic/episodes", [&](const httplib::Request& request, httplib::Response& response) {
+            if (!authorized(request, response, api_token)) {
+                return;
+            }
+            try {
+                const Json json = Json::parse(request.body);
+                store.createLogicEpisode({
+                    json.at("id").get<std::string>(),
+                    json.at("model_id").get<std::string>(),
+                    json.at("payload").dump(),
+                });
+                response.status = 201;
+                response.set_content(R"({"status":"created"})", "application/json");
+            } catch (const std::exception& error) {
+                respondError(response, error);
+            }
+        });
+        server.Post("/v1/logic/attempts", [&](const httplib::Request& request, httplib::Response& response) {
+            if (!authorized(request, response, api_token)) {
+                return;
+            }
+            try {
+                const Json json = Json::parse(request.body);
+                const std::int64_t id = store.appendLogicAttempt({
+                    json.at("episode_id").get<std::string>(),
+                    json.at("accepted").get<bool>(),
+                    json.value("failure_type", ""),
+                    json.value("penalty", 0.0F),
+                    json.at("payload").dump(),
+                });
+                response.status = 201;
+                response.set_content(Json{{"status", "created"}, {"attempt_id", id}}.dump(), "application/json");
+            } catch (const std::exception& error) {
+                respondError(response, error);
+            }
+        });
+        server.Get("/v1/publication/pending", [&](const httplib::Request& request, httplib::Response& response) {
+            if (!authorized(request, response, api_token)) {
+                return;
+            }
+            try {
+                std::size_t limit = 500;
+                if (request.has_param("limit")) {
+                    limit = std::min<std::size_t>(1000, std::stoul(request.get_param_value("limit")));
+                }
+                Json records = Json::array();
+                for (const noci::PendingPublication& record : store.pendingLogicAttempts(limit)) {
+                    records.push_back({
+                        {"id", record.id},
+                        {"payload", Json::parse(record.payload_json)},
+                        {"created_at", record.created_at},
+                    });
+                }
+                response.set_content(Json{{"records", records}}.dump(), "application/json");
+            } catch (const std::exception& error) {
+                respondError(response, error);
+            }
+        });
+        server.Post("/v1/publication/ack", [&](const httplib::Request& request, httplib::Response& response) {
+            if (!authorized(request, response, api_token)) {
+                return;
+            }
+            try {
+                const Json json = Json::parse(request.body);
+                store.acknowledgeLogicAttempts(
+                    json.at("attempt_ids").get<std::vector<std::int64_t>>(),
+                    json.at("commit_ref").get<std::string>());
+                response.status = 201;
+                response.set_content(R"({"status":"acknowledged"})", "application/json");
             } catch (const std::exception& error) {
                 respondError(response, error);
             }

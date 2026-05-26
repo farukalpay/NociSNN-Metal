@@ -104,6 +104,36 @@ void PersistenceStore::initialize() {
         "id INTEGER PRIMARY KEY AUTOINCREMENT, episode_id TEXT NOT NULL REFERENCES episodes(id),"
         "regime TEXT NOT NULL, payload_json TEXT NOT NULL,"
         "created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);");
+    execute(
+        "CREATE TABLE IF NOT EXISTS logic_episodes ("
+        "id TEXT PRIMARY KEY, model_id TEXT NOT NULL, payload_json TEXT NOT NULL,"
+        "created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);");
+    execute(
+        "CREATE TABLE IF NOT EXISTS logic_attempts ("
+        "id INTEGER PRIMARY KEY AUTOINCREMENT, episode_id TEXT NOT NULL REFERENCES logic_episodes(id),"
+        "accepted INTEGER NOT NULL, failure_type TEXT NOT NULL, penalty REAL NOT NULL,"
+        "payload_json TEXT NOT NULL, published INTEGER NOT NULL DEFAULT 0,"
+        "created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);");
+    execute(
+        "CREATE TABLE IF NOT EXISTS accepted_state_ledger ("
+        "id INTEGER PRIMARY KEY AUTOINCREMENT, episode_id TEXT NOT NULL REFERENCES logic_episodes(id),"
+        "attempt_id INTEGER NOT NULL REFERENCES logic_attempts(id), payload_json TEXT NOT NULL,"
+        "created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);");
+    execute(
+        "CREATE TABLE IF NOT EXISTS failure_memory ("
+        "id INTEGER PRIMARY KEY AUTOINCREMENT, episode_id TEXT NOT NULL REFERENCES logic_episodes(id),"
+        "attempt_id INTEGER NOT NULL REFERENCES logic_attempts(id), failure_type TEXT NOT NULL,"
+        "penalty REAL NOT NULL, payload_json TEXT NOT NULL,"
+        "created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);");
+    execute(
+        "CREATE TABLE IF NOT EXISTS strategy_attempts ("
+        "id INTEGER PRIMARY KEY AUTOINCREMENT, episode_id TEXT NOT NULL REFERENCES logic_episodes(id),"
+        "attempt_id INTEGER NOT NULL REFERENCES logic_attempts(id), selected INTEGER NOT NULL,"
+        "payload_json TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);");
+    execute(
+        "CREATE TABLE IF NOT EXISTS publication_batches ("
+        "id INTEGER PRIMARY KEY AUTOINCREMENT, commit_ref TEXT NOT NULL,"
+        "attempt_ids_json TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);");
 }
 
 void PersistenceStore::createEpisode(const EpisodeRecord& record) {
@@ -181,6 +211,106 @@ void PersistenceStore::writeMetric(const MetricRecord& record) {
     bindText(statement.get(), 2, record.regime);
     bindText(statement.get(), 3, record.payload_json);
     run(database_, statement);
+}
+
+void PersistenceStore::createLogicEpisode(const LogicEpisodeRecord& record) {
+    Statement statement(database_,
+        "INSERT INTO logic_episodes(id, model_id, payload_json) VALUES (?, ?, ?);");
+    bindText(statement.get(), 1, record.id);
+    bindText(statement.get(), 2, record.model_id);
+    bindText(statement.get(), 3, record.payload_json);
+    run(database_, statement);
+}
+
+std::int64_t PersistenceStore::appendLogicAttempt(const LogicAttemptRecord& record) {
+    execute("BEGIN IMMEDIATE;");
+    try {
+        Statement attempt(database_,
+            "INSERT INTO logic_attempts(episode_id, accepted, failure_type, penalty, payload_json)"
+            " VALUES (?, ?, ?, ?, ?);");
+        bindText(attempt.get(), 1, record.episode_id);
+        sqlite3_bind_int(attempt.get(), 2, record.accepted ? 1 : 0);
+        bindText(attempt.get(), 3, record.failure_type);
+        sqlite3_bind_double(attempt.get(), 4, record.penalty);
+        bindText(attempt.get(), 5, record.payload_json);
+        run(database_, attempt);
+        const std::int64_t attempt_id = sqlite3_last_insert_rowid(database_);
+
+        if (record.accepted) {
+            Statement ledger(database_,
+                "INSERT INTO accepted_state_ledger(episode_id, attempt_id, payload_json) VALUES (?, ?, ?);");
+            bindText(ledger.get(), 1, record.episode_id);
+            sqlite3_bind_int64(ledger.get(), 2, attempt_id);
+            bindText(ledger.get(), 3, record.payload_json);
+            run(database_, ledger);
+        } else {
+            Statement failure(database_,
+                "INSERT INTO failure_memory(episode_id, attempt_id, failure_type, penalty, payload_json)"
+                " VALUES (?, ?, ?, ?, ?);");
+            bindText(failure.get(), 1, record.episode_id);
+            sqlite3_bind_int64(failure.get(), 2, attempt_id);
+            bindText(failure.get(), 3, record.failure_type);
+            sqlite3_bind_double(failure.get(), 4, record.penalty);
+            bindText(failure.get(), 5, record.payload_json);
+            run(database_, failure);
+        }
+
+        Statement strategy(database_,
+            "INSERT INTO strategy_attempts(episode_id, attempt_id, selected, payload_json) VALUES (?, ?, ?, ?);");
+        bindText(strategy.get(), 1, record.episode_id);
+        sqlite3_bind_int64(strategy.get(), 2, attempt_id);
+        sqlite3_bind_int(strategy.get(), 3, record.accepted ? 1 : 0);
+        bindText(strategy.get(), 4, record.payload_json);
+        run(database_, strategy);
+        execute("COMMIT;");
+        return attempt_id;
+    } catch (...) {
+        execute("ROLLBACK;");
+        throw;
+    }
+}
+
+std::vector<PendingPublication> PersistenceStore::pendingLogicAttempts(const std::size_t limit) const {
+    Statement statement(database_,
+        "SELECT id, payload_json, created_at FROM logic_attempts"
+        " WHERE published=0 ORDER BY id ASC LIMIT ?;");
+    sqlite3_bind_int64(statement.get(), 1, static_cast<sqlite3_int64>(limit));
+    std::vector<PendingPublication> pending;
+    while (sqlite3_step(statement.get()) == SQLITE_ROW) {
+        pending.push_back({
+            sqlite3_column_int64(statement.get(), 0),
+            reinterpret_cast<const char*>(sqlite3_column_text(statement.get(), 1)),
+            reinterpret_cast<const char*>(sqlite3_column_text(statement.get(), 2)),
+        });
+    }
+    return pending;
+}
+
+void PersistenceStore::acknowledgeLogicAttempts(
+    const std::vector<std::int64_t>& attempt_ids,
+    const std::string& commit_ref) {
+    if (attempt_ids.empty()) {
+        throw std::invalid_argument("publication acknowledgement requires at least one attempt id");
+    }
+    execute("BEGIN IMMEDIATE;");
+    try {
+        Statement update(database_, "UPDATE logic_attempts SET published=1 WHERE id=? AND published=0;");
+        for (const std::int64_t id : attempt_ids) {
+            sqlite3_reset(update.get());
+            sqlite3_clear_bindings(update.get());
+            sqlite3_bind_int64(update.get(), 1, id);
+            run(database_, update);
+        }
+        Statement batch(database_,
+            "INSERT INTO publication_batches(commit_ref, attempt_ids_json) VALUES (?, ?);");
+        bindText(batch.get(), 1, commit_ref);
+        bindText(batch.get(), 2, Json(attempt_ids).dump());
+        run(database_, batch);
+        execute("COMMIT;");
+    } catch (...) {
+        execute("ROLLBACK;");
+        throw;
+    }
 }
 
 }  // namespace noci

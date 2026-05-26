@@ -49,6 +49,50 @@ Returns the most recently stored state, or `404` if the agent has no persisted e
 
 Stores full/ablation metrics and the calibration regime for an existing episode.
 
+### `POST /v1/logic/episodes`
+
+Creates a Turkish reasoning episode containing the deterministic problem,
+selected model and generated short strategy candidates.
+
+```json
+{
+  "id": "synthetic-tr-42-1710000000000",
+  "model_id": "hf.co/ogulcanaydogan/Turkish-LLM-7B-Instruct-GGUF:Q4_K_M",
+  "payload": {"problem": {"problem_type": "percentage", "expected_answer": 12}}
+}
+```
+
+### `POST /v1/logic/attempts`
+
+Persists one accepted or rejected model attempt. Rejected rows are written to
+failure memory and remain publishable for penalty analysis.
+
+```json
+{
+  "episode_id": "synthetic-tr-42-1710000000000",
+  "accepted": false,
+  "failure_type": "repeat",
+  "penalty": 0.3,
+  "payload": {"verification": {"flags": {"repeat": true}}}
+}
+```
+
+### `GET /v1/publication/pending?limit=500`
+
+Returns uncommitted logic attempts for the Hugging Face publisher. It never
+marks records published.
+
+### `POST /v1/publication/ack`
+
+Marks attempts published only after a successful remote dataset commit.
+
+```json
+{
+  "attempt_ids": [41, 42],
+  "commit_ref": "hugging-face-commit-oid"
+}
+```
+
 ## External Agent Adapter Contract
 
 Real existing agents are not connected until their endpoint and credentials are configured. A transport implementation must expose mTLS HTTPS JSON messages corresponding to the C++ `AgentAdapter` boundary:
@@ -73,4 +117,3 @@ Only pre-registered targets and configured resource limits can pass authorizatio
 - disabling operator veto or observability.
 
 `GREEN_LINE` can shape policy rewards only after authorization; it never overrides this interface.
-

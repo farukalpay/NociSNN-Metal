@@ -19,3 +19,12 @@ No production dependency is placed on a third-party DriverKit or kernel extensio
 
 The functional GPU validation in this workspace runs on an Apple M4 Pro. M4 Max is reserved for an independent benchmark profile; the implementation does not claim M4 Max throughput until measured on that hardware.
 
+## Linux CPU Deployment Target
+
+The Turkish logic worker deliberately uses the portable C++ reference model
+with `NOCI_BUILD_METAL=OFF`. Its external inference process is Ollama serving
+`ogulcanaydogan/Turkish-LLM-7B-Instruct-GGUF:Q4_K_M` on a Debian x86-64 VPS.
+The configured VPS has 7.8 GiB RAM and four vCPUs, so deployment uses one
+loaded model, one concurrent request, a small context window and swap as an
+out-of-memory safety margin. Other application workloads may be suspended when
+resident memory measurements show pressure during continuous inference.

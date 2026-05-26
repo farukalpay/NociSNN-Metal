@@ -60,3 +60,25 @@ state="$(curl --silent --fail --cacert "${scratch}/cert.pem" --resolve "localhos
   -H "Authorization: Bearer ${token}" "${endpoint}/v1/state/agent/latest")"
 grep -q '"checkpoint_ref":"smoke"' <<<"${state}"
 
+curl --silent --fail --cacert "${scratch}/cert.pem" --resolve "localhost:${port}:127.0.0.1" \
+  -H "Authorization: Bearer ${token}" -H "Content-Type: application/json" \
+  -d '{"id":"logic-smoke","model_id":"turkish-7b","payload":{"problem":{"prompt":"2 + 2 kactir?"}}}' \
+  "${endpoint}/v1/logic/episodes" >/dev/null
+
+curl --silent --fail --cacert "${scratch}/cert.pem" --resolve "localhost:${port}:127.0.0.1" \
+  -H "Authorization: Bearer ${token}" -H "Content-Type: application/json" \
+  -d '{"episode_id":"logic-smoke","accepted":true,"failure_type":"","penalty":0,"payload":{"accepted":true,"final_answer":4}}' \
+  "${endpoint}/v1/logic/attempts" >/dev/null
+
+pending="$(curl --silent --fail --cacert "${scratch}/cert.pem" --resolve "localhost:${port}:127.0.0.1" \
+  -H "Authorization: Bearer ${token}" "${endpoint}/v1/publication/pending?limit=10")"
+grep -q '"final_answer":4' <<<"${pending}"
+
+curl --silent --fail --cacert "${scratch}/cert.pem" --resolve "localhost:${port}:127.0.0.1" \
+  -H "Authorization: Bearer ${token}" -H "Content-Type: application/json" \
+  -d '{"attempt_ids":[1],"commit_ref":"smoke-commit"}' \
+  "${endpoint}/v1/publication/ack" >/dev/null
+
+published="$(curl --silent --fail --cacert "${scratch}/cert.pem" --resolve "localhost:${port}:127.0.0.1" \
+  -H "Authorization: Bearer ${token}" "${endpoint}/v1/publication/pending?limit=10")"
+grep -q '"records":\[\]' <<<"${published}"

@@ -5,6 +5,9 @@
 #ifdef NOCI_WITH_PERSISTENCE
 #include "noci/persistence.hpp"
 #endif
+#ifdef NOCI_WITH_LOGIC
+#include "noci/logic.hpp"
+#endif
 #ifdef NOCI_WITH_METAL
 #include "noci/metal_runtime.hpp"
 #endif
@@ -138,6 +141,16 @@ void sqliteStateSurvivesEpisodeBoundary() {
         store.putState(saved);
         store.appendTransitions("ep-1", "[]");
         store.writeMetric({"ep-1", "full", R"({"score":5})"});
+        store.createLogicEpisode({"logic-1", "turkish-model", R"({"problem":"test"})"});
+        const std::int64_t accepted =
+            store.appendLogicAttempt({"logic-1", true, "", 0.0F, R"({"accepted":true})"});
+        const std::int64_t rejected =
+            store.appendLogicAttempt({"logic-1", false, "repeat", 0.3F, R"({"accepted":false})"});
+        require(accepted > 0 && rejected > accepted, "logic attempts were not stored");
+        const auto pending = store.pendingLogicAttempts(10);
+        require(pending.size() == 2, "unpublished logic attempts not returned");
+        store.acknowledgeLogicAttempts({accepted}, "commit-1");
+        require(store.pendingLogicAttempts(10).size() == 1, "publication acknowledgement did not advance cursor");
     }
     {
         noci::PersistenceStore reopened(path);
@@ -150,6 +163,41 @@ void sqliteStateSurvivesEpisodeBoundary() {
     std::remove(path.c_str());
     std::remove((path + "-wal").c_str());
     std::remove((path + "-shm").c_str());
+}
+#endif
+
+#ifdef NOCI_WITH_LOGIC
+void turkishLogicTraceVerificationMapsPenalties() {
+    noci::TurkishMathTaskGenerator generator;
+    const noci::LogicProblem problem = generator.generate(4);
+    require(problem.problem_type == "addition", "unexpected deterministic task category");
+    const std::string payload =
+        R"({"step_id":1,"parent_step_id":null,"goal":"toplami bul","state_summary":"iki sayi var","operation":"12 + 22 = 34","claim":"toplam 34","check":"toplami yeniden hesapla","confidence":0.95,"next_target":"sonucu bildir","final_answer":34})";
+    noci::LogicProblem exact = problem;
+    exact.expected_answer = 34.0;
+    const noci::LogicStep accepted = noci::parseLogicStep(payload);
+    const noci::LogicScore accepted_score = noci::scoreLogicStep(exact, accepted, std::nullopt, {});
+    require(accepted_score.accepted && accepted_score.completed && accepted_score.final_correct,
+        "correct final Turkish logic step was rejected");
+    require(accepted_score.observation.task_reward > accepted_score.observation.nociceptive,
+        "verified final answer did not earn positive progress");
+
+    noci::LogicStep repeated = accepted;
+    repeated.step_id = 2;
+    repeated.parent_step_id = 1;
+    repeated.final_answer.reset();
+    const noci::LogicScore repeated_score = noci::scoreLogicStep(exact, repeated, accepted, {accepted});
+    require(!repeated_score.accepted && repeated_score.repeated, "repeated reasoning step was not penalized");
+
+    noci::LogicStep wrong = accepted;
+    wrong.final_answer = 99.0;
+    const noci::LogicScore wrong_score = noci::scoreLogicStep(exact, wrong, std::nullopt, {});
+    require(wrong_score.contradiction && wrong_score.observation.identity_loss > 0.0F,
+        "incorrect confident final answer did not create identity-loss penalty");
+
+    const noci::LogicScore invalid = noci::invalidLogicScore();
+    require(!invalid.schema_valid && invalid.observation.disruption == 1.0F,
+        "invalid JSON did not map to disruption");
 }
 #endif
 
@@ -227,6 +275,9 @@ int main() {
         latentPersistenceCanBeMeasuredAfterStimulusRemoval();
 #ifdef NOCI_WITH_PERSISTENCE
         sqliteStateSurvivesEpisodeBoundary();
+#endif
+#ifdef NOCI_WITH_LOGIC
+        turkishLogicTraceVerificationMapsPenalties();
 #endif
 #ifdef NOCI_WITH_METAL
         metalSharedForwardMatchesCpuReference();
